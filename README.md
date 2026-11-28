@@ -11,8 +11,8 @@ Hayanagi は、C++17 で実装した USI プロトコル対応の最小構成将
 通常対局用の探索に加えて、詰将棋用の詰み探索（`TsumeSearch`）を備え、
 将棋 GUI [ShogiBoardQ](https://github.com/hnakada123/ShogiBoardQ) に静的ライブラリとして組み込まれています。
 
-- 現在のバージョン: **1.5.1**（[変更履歴](#バージョンと変更履歴)）
-- USI の `id name` は `Hayanagi 1.5.1`。`./build/hayanagi --version` でも表示できます
+- 現在のバージョン: **1.5.2**（[変更履歴](#バージョンと変更履歴)）
+- USI の `id name` は `Hayanagi 1.5.2`。`./build/hayanagi --version` でも表示できます
 - CMake の生成実行ファイル名は `hayanagi`、組み込み用の静的ライブラリは `hayanagi_tsume`
 - 合法手生成、終局判定、通常探索、詰み探索、`bench` / `perft` をひととおり実装
 - 機能・使い方・主な設定は紹介ページ <https://hnakada123.github.io/Hayanagi/> にまとめています（ソースは [`docs/index.html`](docs/index.html)）
@@ -79,7 +79,7 @@ cmake --build build
 ## 実行例
 
 ```bash
-./build/hayanagi --version   # Hayanagi 1.5.1
+./build/hayanagi --version   # Hayanagi 1.5.2
 ./build/hayanagi             # USI エンジンとして起動
 ```
 
@@ -94,10 +94,10 @@ go nodes 5000
 quit
 ```
 
-`usi` に対しては次のように応答します（`Hayanagi 1.5.1` の出力）。
+`usi` に対しては次のように応答します（`Hayanagi 1.5.2` の出力）。
 
 ```text
-id name Hayanagi 1.5.1
+id name Hayanagi 1.5.2
 id author hnakada123
 option name USI_Ponder type check default false
 option name MultiPV type spin default 1 min 1 max 32
@@ -1009,10 +1009,11 @@ python3 tests/bench_tsume.py build/hayanagi [--baseline /path/to/previous/hayana
 
 バージョンは `src/version.h` の `HAYANAGI_VERSION` が唯一の定義元で、CMake の `project(... VERSION)`、
 USI の `id name`、`--version` はすべてここから読みます。リリース時はこの値と本節を更新し、
-同じ番号のタグ（`v1.5.1` など）を付けます。ShogiBoardQ はタグで指定した版をサブモジュールとして参照します。
+同じ番号のタグ（`v1.5.2` など）を付けます。ShogiBoardQ はタグで指定した版をサブモジュールとして参照します。
 
 | バージョン | タグ | 日付 | 概要 |
 |---|---|---|---|
+| 1.5.2 | [v1.5.2](https://github.com/hnakada123/Hayanagi/releases/tag/v1.5.2) | 2026-11-28 | 並列詰み探索の共有置換表化と長手数での非決定的なタイムアウト修正 |
 | 1.5.1 | [v1.5.1](https://github.com/hnakada123/Hayanagi/releases/tag/v1.5.1) | 2026-10-04 | リソース解放漏れの修正、評価処理の分離、将棋エンジン解説教材の追加 |
 | 1.5.0 | 単独リリースなし（1.5.1に収録） | 2026-10-01 | 独自定跡の生成・検証、通常探索・評価と定跡読込の改善、配布準備 |
 | 1.4.0 | [v1.4.0](https://github.com/hnakada123/Hayanagi/releases/tag/v1.4.0) | 2026-09-28 | 棋力制限・解析モード、コピー保護状態の通知 |
@@ -1021,6 +1022,13 @@ USI の `id name`、`--version` はすべてここから読みます。リリー
 | 1.1.0 | [v1.1.0](https://github.com/hnakada123/Hayanagi/releases/tag/v1.1.0) | 2026-09-28 | 詰み確認・詰将棋・perft の並列化、ワーカー再利用、逐次処理の高速化 |
 | 1.0.1 | [v1.0.1](https://github.com/hnakada123/Hayanagi/releases/tag/v1.0.1) | 2026-09-25 | Clang での `-Wsign-conversion` 警告を解消（ShogiBoardQ が参照中） |
 | 1.0.0 | [v1.0.0](https://github.com/hnakada123/Hayanagi/releases/tag/v1.0.0) | 2026-09-25 | 詰み探索と局面処理の高速化、ベンチマーク、単体テスト、バージョン情報 |
+
+### 1.5.2（2026-11-28）
+
+- 詰み探索（`TsumeSearch`）の並列探索に XOR 検証付きロックレス共有置換表を導入し、ワーカー間で合流局面や浅い反復の証明結果を共有するようにしました。
+- 並列探索で既に確定した候補手を次回以降の反復で再探索しないようにし、未確定手が 1 手のみの場合は親が次手番へ降りて並列化するよう改善しました。また、候補手数の変化によるスレッドプール再生成と置換表リセットを廃止しました。これにより、合駒の多い長手数（31手詰等）の玉方応手探索で発生していた非決定的な探索ノード爆発・タイムアウトを解消しました。
+- 長手数の並列玉方応手探索の安定性を検証する回帰テストを追加しました（ThreadSanitizer でのデータ競合なしを確認）。
+- 紹介ページ（`docs/index.html`）、柳紋アイコン一式、および README 用バナーを追加・整備しました。
 
 ### 1.5.1（2026-10-04）
 
