@@ -256,6 +256,33 @@ void test_depth_zero_and_clamping() {
     CHECK(solve(alive, Color::Black, 0).status == TsumeStatus::Limit);
 }
 
+// 合駒が多い長手数（31 手詰）の玉方応手探索で、並列探索が置換表を共有し
+// 単スレッドと同じ最長抵抗手・手数を安定して返せること（非決定的なタイムアウト回帰防止）。
+void test_deep_parallel_defense_stability() {
+    struct DeepCase {
+        const char* sfen;
+        const char* first_move;
+        const char* expected_reply;
+        int remaining;
+    };
+    constexpr DeepCase kCases[] = {
+        {"1+B5+P1/4P1Gg1/4G2k1/5L1N1/4Lb1P1/6+S2/9/7L1/9 b 2rg3s3nl15p 1", "8a4e", "2c1d", 30},
+        {"5g+L2/2+R3n1k/5G3/3G2S1s/5+S1P+P/4L1+N2/7L1/9/9 b r2bgs2nl16p 1", "7b3b", "4a3b", 30},
+    };
+    const int repeat = test_threads > 1 ? 5 : 1;
+    for (const DeepCase& entry : kCases) {
+        const Position after = load(entry.sfen, entry.first_move);
+        for (int trial = 0; trial < repeat; ++trial) {
+            const TsumeResult result = solve(after, Color::Black, entry.remaining, 2000);
+            CHECK_MSG(result.status == TsumeStatus::Mate, entry.sfen);
+            CHECK_MSG(result.plies == entry.remaining,
+                      std::string(entry.sfen) + " plies=" + std::to_string(result.plies));
+            CHECK_MSG(usi(after, result) == entry.expected_reply,
+                      std::string(entry.sfen) + " move=" + usi(after, result));
+        }
+    }
+}
+
 }  // namespace
 
 int run_tsume_tests() {
@@ -269,6 +296,7 @@ int run_tsume_tests() {
         test_stop_and_timeout();
         test_solver_reuse_is_consistent();
         test_depth_zero_and_clamping();
+        test_deep_parallel_defense_stability();
     }
     return test_support::failure_count();
 }
