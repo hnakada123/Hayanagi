@@ -410,11 +410,61 @@ void Position::clear() {
     side_to_move_ = Color::Black;
     ply_count_ = 0;
     position_key_ = 0;
+    board_key_ = 0;
     history_.reset();
 }
 
+void Position::clear_board() {
+    clear();
+}
+
+void Position::set_piece(int square, Color color, PieceType type) {
+    if (square < 0 || square >= kSquareCount) {
+        return;
+    }
+    remove_piece(square);
+    if (type != PieceType::Empty) {
+        add_piece(square, color, type);
+    }
+    history_.reset();
+}
+
+bool Position::set_hand_count(Color color, PieceType type, int count) {
+    const int idx = static_cast<int>(type);
+    if (idx < 1 || idx >= kHandPieceKinds || count < 0 || count > kMaxHandCount) {
+        return false;
+    }
+    int& cur = hands_[static_cast<int>(color)][idx];
+    while (cur < count) {
+        add_hand_piece(color, type);
+    }
+    while (cur > count) {
+        remove_hand_piece(color, type);
+    }
+    history_.reset();
+    return true;
+}
+
+void Position::set_side_to_move(Color color) {
+    if (side_to_move_ != color) {
+        side_to_move_ = color;
+        position_key_ ^= zobrist().side_to_move;
+        board_key_ ^= zobrist().side_to_move;
+        history_.reset();
+    }
+}
+
+Bitboard Position::between_squares(int from, int to) {
+    if (from < 0 || from >= kSquareCount || to < 0 || to >= kSquareCount) {
+        return Bitboard{};
+    }
+    return tables().between[from][to];
+}
+
 void Position::add_piece(int square, Color color, PieceType type) {
-    position_key_ ^= zobrist().board[static_cast<int>(color)][static_cast<int>(type)][square];
+    const std::uint64_t piece_key = zobrist().board[static_cast<int>(color)][static_cast<int>(type)][square];
+    position_key_ ^= piece_key;
+    board_key_ ^= piece_key;
     board_[square] = encode_piece(color, type);
     occupied_.set(square);
     color_bb_[static_cast<int>(color)].set(square);
@@ -431,7 +481,9 @@ void Position::remove_piece(int square) {
     }
     const Color color = piece_color(piece);
     const PieceType type = piece_type(piece);
-    position_key_ ^= zobrist().board[static_cast<int>(color)][static_cast<int>(type)][square];
+    const std::uint64_t piece_key = zobrist().board[static_cast<int>(color)][static_cast<int>(type)][square];
+    position_key_ ^= piece_key;
+    board_key_ ^= piece_key;
     occupied_.reset(square);
     color_bb_[static_cast<int>(color)].reset(square);
     piece_bb_[static_cast<int>(color)][static_cast<int>(type)].reset(square);
@@ -521,6 +573,7 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
     } else if (tokens[1] == "w") {
         side_to_move_ = Color::White;
         position_key_ ^= zobrist().side_to_move;
+        board_key_ ^= zobrist().side_to_move;
     } else {
         return false;
     }
@@ -603,11 +656,13 @@ void Position::make_move(const Move& move, MoveUndo& undo) {
     ++ply_count_;
     side_to_move_ = opposite(side_to_move_);
     position_key_ ^= zobrist().side_to_move;
+    board_key_ ^= zobrist().side_to_move;
 }
 
 void Position::unmake_move(const Move& move, const MoveUndo& undo) {
     side_to_move_ = opposite(side_to_move_);
     position_key_ ^= zobrist().side_to_move;
+    board_key_ ^= zobrist().side_to_move;
     --ply_count_;
     const Color mover = side_to_move_;
     if (move.drop) {
@@ -788,6 +843,7 @@ Position Position::make_null_move() const {
     Position next = *this;
     next.side_to_move_ = opposite(next.side_to_move_);
     next.position_key_ ^= zobrist().side_to_move;
+    next.board_key_ ^= zobrist().side_to_move;
     return next;
 }
 
@@ -805,7 +861,7 @@ std::string Position::move_to_usi(const Move& move) const {
     return text;
 }
 
-std::string Position::to_sfen() const {
+std::string Position::to_sfen_without_ply() const {
     std::string sfen;
     for (int row = 0; row < kBoardSize; ++row) {
         if (row > 0) {
@@ -863,10 +919,13 @@ std::string Position::to_sfen() const {
         }
     }
     sfen += hand_str.empty() ? "-" : hand_str;
+    return sfen;
+}
 
+std::string Position::to_sfen() const {
+    std::string sfen = to_sfen_without_ply();
     sfen += ' ';
     sfen += std::to_string(ply_count_ + 1);
-
     return sfen;
 }
 
@@ -1399,6 +1458,7 @@ std::vector<Move> Position::generate_pseudo_legal_moves(Color color, bool includ
     Position copy = *this;
     if (copy.side_to_move_ != color) {
         copy.position_key_ ^= zobrist().side_to_move;
+        copy.board_key_ ^= zobrist().side_to_move;
     }
     copy.side_to_move_ = color;
     return copy.generate_legal_moves(include_drops, false, MoveSelection::All);
@@ -1770,6 +1830,7 @@ bool Position::opponent_has_mate_in_one(Color defender) const {
     Position attacker_position = *this;
     if (attacker_position.side_to_move_ != opposite(defender)) {
         attacker_position.position_key_ ^= zobrist().side_to_move;
+        attacker_position.board_key_ ^= zobrist().side_to_move;
     }
     attacker_position.side_to_move_ = opposite(defender);
 

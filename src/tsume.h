@@ -27,6 +27,8 @@ struct TsumeResult {
 // 1 つのインスタンスを同時に複数スレッドから使ってはならない（スレッドごとに別インスタンスを持つ）。
 class TsumeSearch {
 public:
+    static constexpr int kMaxPlies = 63;
+
     TsumeSearch();
 
     // position から attacker が王手を続けて max_plies 手以内に詰むかを調べる。
@@ -54,7 +56,6 @@ private:
         std::uint8_t flags = 0;               // kFlagNoMate: 不詰確定
     };
 
-    static constexpr int kMaxPlies = 63;
     static constexpr std::uint8_t kUnknown = 0xFF;
     static constexpr std::uint8_t kFlagNoMate = 1;
     static constexpr std::size_t kBucketSize = 4;

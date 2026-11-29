@@ -37,6 +37,10 @@ public:
 
     void set_startpos();
     bool set_sfen(const std::string& sfen, bool tsume = false);
+    void clear_board();
+    void set_piece(int square, Color color, PieceType type);
+    bool set_hand_count(Color color, PieceType type, int count);
+    void set_side_to_move(Color color);
     bool apply_usi_move(const std::string& move_text);
     void set_rules(const PositionRules& rules) { rules_ = rules; }
     const PositionRules& rules() const { return rules_; }
@@ -64,15 +68,32 @@ public:
     Position make_null_move() const;
 
     std::string move_to_usi(const Move& move) const;
+    std::string to_sfen_without_ply() const;
     std::string to_sfen() const;
 
     Color side_to_move() const { return side_to_move_; }
     int piece_at(int square) const { return board_[square]; }
     std::uint64_t position_key() const { return position_key_; }
+    std::uint64_t board_key() const { return board_key_; }
     int hand_count(Color color, PieceType type) const;
     bool is_in_check(Color color) const;
     int find_king(Color color) const;
     bool is_square_attacked(int square, Color by) const;
+    bool has_pawn_on_file(Color color, int col) const;
+    const Bitboard& occupied() const { return occupied_; }
+    const Bitboard& color_bb(Color color) const { return color_bb_[static_cast<int>(color)]; }
+    const Bitboard& piece_bb(Color color, PieceType type) const {
+        return piece_bb_[static_cast<int>(color)][static_cast<int>(type)];
+    }
+    Bitboard attacks_from(int from, PieceType type, Color color, const Bitboard& occupied) const;
+    Bitboard attackers_to(int square, Color by) const;
+    Bitboard attackers_to(int square, Color by, const Bitboard& occupied) const;
+    Bitboard check_targets(PieceType landing_type,
+                           Color color,
+                           int enemy_king,
+                           const Bitboard& occupied) const;
+    bool piece_attacks_square(int from, int target, PieceType type, Color color) const;
+    static Bitboard between_squares(int from, int to);
 
 private:
     struct HistoryNode {
@@ -124,6 +145,7 @@ private:
     Color side_to_move_ = Color::Black;
     int ply_count_ = 0;
     std::uint64_t position_key_ = 0;
+    std::uint64_t board_key_ = 0;
     std::shared_ptr<const HistoryNode> history_;
     PositionRules rules_{};
 
@@ -139,10 +161,6 @@ private:
                         MoveSelection selection) const;
     void prepare_gen_state(Color color, GenState& state) const;
     void prepare_check_info(Color color, CheckInfo& info) const;
-    Bitboard check_targets(PieceType landing_type,
-                           Color color,
-                           int enemy_king,
-                           const Bitboard& occupied) const;
     void generate_king_moves(const GenState& state,
                              MoveSelection selection,
                              const CheckInfo* check_info,
@@ -172,17 +190,13 @@ private:
     bool should_keep_generated_move(const Move& move,
                                     MoveSelection selection,
                                     bool in_check) const;
-    bool has_pawn_on_file(Color color, int col) const;
     bool is_legal_move(const Move& move, bool enforce_pawn_drop_mate) const;
     bool is_pawn_drop_mate(const Move& move) const;
     bool has_evasion(int king_square, bool allow_drops) const;
     void do_move_unchecked(const Move& move);
-    Bitboard attacks_from(int from, PieceType type, Color color, const Bitboard& occupied) const;
     Bitboard rook_attacks(int from, const Bitboard& occupied) const;
     Bitboard bishop_attacks(int from, const Bitboard& occupied) const;
     Bitboard lance_attacks(int from, Color color, const Bitboard& occupied) const;
-    Bitboard attackers_to(int square, Color by) const;
-    Bitboard attackers_to(int square, Color by, const Bitboard& occupied) const;
     Bitboard slider_attackers_to(int square, Color by, const Bitboard& occupied) const;
     Bitboard aligned_sliders(int square, Color by) const;
     bool is_square_attacked_after_move(int square,
@@ -190,7 +204,6 @@ private:
                                        const Move& move,
                                        PieceType moved_type) const;
     bool is_square_attacked_after_king_move(int square, Color by, int king_from) const;
-    bool piece_attacks_square(int from, int target, PieceType type, Color color) const;
     void rebuild_history();
     void append_history();
     std::uint64_t repetition_key() const;
