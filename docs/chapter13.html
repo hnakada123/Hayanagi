@@ -250,14 +250,8 @@ USI の <code>setoption</code> コマンドで以下のオプションを設定�
         if (dir.is_absolute()) {
             book_path = dir / book_file_;
         } else {
-            auto exe_dir = fs::path("/proc/self/exe");
-            std::error_code ec;
-            auto resolved = fs::read_symlink(exe_dir, ec);
-            if (!ec) {
-                book_path = resolved.parent_path() / dir / book_file_;
-            } else {
-                book_path = dir / book_file_;
-            }
+            const fs::path exe_dir = executable_directory();
+            book_path = exe_dir.empty() ? dir / book_file_ : exe_dir / dir / book_file_;
         }
         if (book_.load(book_path.string())) {
             std::cout &lt;&lt; "info string book loaded " &lt;&lt; book_path.string() &lt;&lt; std::endl;
@@ -271,7 +265,10 @@ USI の <code>setoption</code> コマンドで以下のオプションを設定�
 
 <p>
 パスの解決では、<code>BookDir</code> が相対パスの場合は実行ファイルの場所を基準にします。
-Linux 環境では <code>/proc/self/exe</code> のシンボリックリンクを辿って実行ファイルのディレクトリを取得しています。
+<code>executable_directory()</code> は、Linux では <code>/proc/self/exe</code> のシンボリックリンクを辿り、
+macOS では <code>_NSGetExecutablePath</code> で得た起動時のパスを <code>std::filesystem::canonical</code> で正規化して、
+実行ファイルの実体があるディレクトリを返します。どちらも取得できない環境（Windows など）では空のパスを返し、
+作業ディレクトリを基準に解決します。
 読み込み結果は <code>info string</code> で GUI に通知されます。
 </p>
 

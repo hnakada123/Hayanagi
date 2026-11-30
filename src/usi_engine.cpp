@@ -6,12 +6,17 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <optional>
 #include <sstream>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 namespace shogi {
 
@@ -323,6 +328,34 @@ const std::array<BenchCase, 6>& bench_suite() {
     return kSuite;
 }
 
+// 実行ファイルの実体があるディレクトリを返す。取得できない環境では空のパスを返し、
+// 呼び出し側は作業ディレクトリ基準の解決に戻る。
+std::filesystem::path executable_directory() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+#if defined(__APPLE__)
+    // 起動時に渡されたパス（相対表記やシンボリックリンクを含みうる）を得て、
+    // Linux の /proc/self/exe と同じく実体の場所へ正規化する。エンジンは作業ディレクトリを
+    // 変更しないため、相対表記も起動時と同じ基準で解決できる。
+    std::string buffer(1024, '\0');
+    auto size = static_cast<std::uint32_t>(buffer.size());
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+        buffer.assign(size, '\0');  // size に必要な長さ（終端NUL込み）が返る
+        if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+            return {};
+        }
+    }
+    buffer.resize(std::strlen(buffer.c_str()));
+    const auto resolved = fs::canonical(fs::path(buffer), ec);
+#else
+    const auto resolved = fs::read_symlink("/proc/self/exe", ec);
+#endif
+    if (ec) {
+        return {};
+    }
+    return resolved.parent_path();
+}
+
 }  // namespace
 
 UsiEngine::~UsiEngine() {
@@ -411,14 +444,8 @@ void UsiEngine::handle_line(const std::string& line) {
             if (dir.is_absolute()) {
                 book_path = dir / book_file_;
             } else {
-                auto exe_dir = fs::path("/proc/self/exe");
-                std::error_code ec;
-                auto resolved = fs::read_symlink(exe_dir, ec);
-                if (!ec) {
-                    book_path = resolved.parent_path() / dir / book_file_;
-                } else {
-                    book_path = dir / book_file_;
-                }
+                const fs::path exe_dir = executable_directory();
+                book_path = exe_dir.empty() ? dir / book_file_ : exe_dir / dir / book_file_;
             }
             if (book_.load(book_path.string())) {
                 ProtocolOutput{} << "info string book loaded " << book_path.string() << std::endl;
