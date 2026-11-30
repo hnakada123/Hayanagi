@@ -314,6 +314,15 @@ void test_special_rules() {
     CHECK(rook_drop);
     verify_position(position);
 
+    // 手番でない側の玉に元から王手がかかった不正局面で、その王手の線を歩で塞ぐ手は打ち歩詰めではない
+    // （打った後は王手がかかっていない。以前は王手駒が無いまま has_evasion が lsb() を読み、盤の外を読んだ）
+    CHECK(position.set_sfen("7gk/7s1/9/9/8R/9/9/9/9 b P 1", true));
+    bool blocking_drop = false;
+    for (const Move& move : position.generate_legal_moves()) {
+        if (position.move_to_usi(move) == "P*1c") blocking_drop = true;
+    }
+    CHECK_MSG(blocking_drop, "a pawn drop that blocks an existing check is not a pawn drop mate");
+
     // 二歩と行き所のない駒の打ち
     CHECK(position.set_sfen("k8/9/9/9/9/9/4P4/9/K8 b PLN 1"));
     for (const Move& move : position.generate_legal_moves()) {

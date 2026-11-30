@@ -1500,7 +1500,8 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
     if (king_square < 0) {
         return false;
     }
-    // 打つ手は利きの線を開かないので、王手になるのは歩自身の利きか元からの王手だけ
+    // 打つ手は利きの線を開かないので、王手になるのは歩自身の利きか元からの王手だけ。
+    // 元からの王手は、打った歩がその線を塞いで消えることもある（has_evasion は王手がなければ true を返す）
     const bool pawn_checks =
         tables().step_to[color_index(attacker)][type_index(PieceType::Pawn)][king_square].test(
             move.to);
@@ -1542,6 +1543,11 @@ bool Position::has_evasion(int king_square, bool allow_drops) const {
     }
 
     const Bitboard checkers = attackers_to(king_square, enemy);
+    if (checkers.none()) {
+        // 王手がかかっていない（手番でない側に王手がかかった不正局面で、その線を塞ぐ歩を打った後など）。
+        // 応じる必要がないので詰みではない（空の王手駒から lsb() を読まない）
+        return true;
+    }
     if (checkers.more_than_one()) {
         return false;
     }
