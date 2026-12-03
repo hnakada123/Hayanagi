@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>第3章 ビットボード — Hayanagi で学ぶ将棋エンジンの仕組み</title>
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="hayanagi-icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
-<script src="script.js" defer></script>
+<link rel="icon" href="assets/hayanagi-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/script.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">本文へスキップ</a>
 <header class="site-header">
   <div class="inner">
     <a class="brand" href="textbook.html">
-      <img src="hayanagi-icon.svg" alt="" width="36" height="36">
+      <img src="assets/hayanagi-icon.svg" alt="" width="36" height="36">
       <span class="brand-text"><span class="brand-name">Hayanagi</span><span class="brand-sub">で学ぶ将棋エンジンの仕組み</span></span>
     </a>
     <nav class="site-nav" aria-label="サイト">
@@ -45,7 +45,7 @@
 例えば、角は斜め4方向にどこまでも進めるので、途中に他の駒がなければ斜めのライン上のすべてのマスに「利きがある」と言います。
 利きは攻撃と防御の両方に関わる概念で、「相手の駒に利きが届いている」なら捕獲できますし、「味方の駒に利きが届いている」なら守っていることになります。
 <figure>
-<img src="bishop_attack.png" alt="角の利きの例（5五に角がある場合、斜め4方向に利きが伸びる）" style="max-width: 420px; width: 100%;">
+<img src="images/bishop_attack.png" alt="角の利きの例（5五に角がある場合、斜め4方向に利きが伸びる）" style="max-width: 420px; width: 100%;">
 <figcaption>角の利きの例（5五に角がある場合）</figcaption>
 </figure>
 将棋エンジンでは、この「利き」を高速に計算することが合法手生成の核心です。
@@ -98,7 +98,7 @@
 </p>
 
 <figure>
-<img src="bitboard_or.png" alt="OR演算の例：先手の駒 | 後手の駒 = 全駒のあるマス" style="max-width: 400px; width: 100%;">
+<img src="images/bitboard_or.png" alt="OR演算の例：先手の駒 | 後手の駒 = 全駒のあるマス" style="max-width: 400px; width: 100%;">
 <figcaption>OR演算：先手の駒（青）と後手の駒（赤）の和集合</figcaption>
 </figure>
 
@@ -116,7 +116,7 @@ Bitboard occupied = black_pieces | white_pieces;</code></pre>
 </p>
 
 <figure>
-<img src="bitboard_and.png" alt="AND演算の例：玉の利き & 後手の駒 = 玉で取れる駒" style="max-width: 400px; width: 100%;">
+<img src="images/bitboard_and.png" alt="AND演算の例：玉の利き & 後手の駒 = 玉で取れる駒" style="max-width: 400px; width: 100%;">
 <figcaption>AND演算：玉の利き（青）と後手の駒（赤）の積集合 → 取れる駒（緑）</figcaption>
 </figure>
 
@@ -202,7 +202,7 @@ Bitboard captures = attacks &amp; opponent_pieces;
 </p>
 
 <figure>
-<img src="bitboard_andnot.png" alt="AND NOT演算の例：角の利き & ~味方の駒 = 移動可能マス" style="max-width: 400px; width: 100%;">
+<img src="images/bitboard_andnot.png" alt="AND NOT演算の例：角の利き & ~味方の駒 = 移動可能マス" style="max-width: 400px; width: 100%;">
 <figcaption>AND NOT演算：角の利き（青、遮り考慮済み）から味方の駒（赤）を除外 → 移動可能マス（緑）</figcaption>
 </figure>
 
@@ -229,7 +229,7 @@ XOR は「ビットが異なるとき1、同じとき0」になる演算です�
 </p>
 
 <figure>
-<img src="bitboard_xor.png" alt="XOR演算の例：駒の移動を1回のXORで実行" style="max-width: 400px; width: 100%;">
+<img src="images/bitboard_xor.png" alt="XOR演算の例：駒の移動を1回のXORで実行" style="max-width: 400px; width: 100%;">
 <figcaption>XOR演算：3七の角を5五へ移動（移動元が消え、移動先に現れる）</figcaption>
 </figure>
 
@@ -417,7 +417,7 @@ explicit operator bool() const {
 <code>any()</code> は、あるマスに特定の駒の利きが届いているか（＝攻撃されているか）を判定する場面で頻繁に使われます。
 
 <figure>
-<img src="bb_any_example.png" alt="any()の使用例：後手の歩の利きが5五に届いているか判定" style="max-width: 700px; width: 100%;">
+<img src="images/bb_any_example.png" alt="any()の使用例：後手の歩の利きが5五に届いているか判定" style="max-width: 700px; width: 100%;">
 <figcaption>左：後手の歩の位置、右：「ここに歩があれば5五に利きが届く」マス。AND で共通部分を取る</figcaption>
 </figure>
 
@@ -469,7 +469,7 @@ while (targets.any()) {          // まだマスが残っている？
 </p>
 
 <figure>
-<img src="bb_loop_steps.png" alt="pop_lsb()ループの各ステップ" style="max-width: 680px; width: 100%;">
+<img src="images/bb_loop_steps.png" alt="pop_lsb()ループの各ステップ" style="max-width: 680px; width: 100%;">
 <figcaption>● が処理待ちのマス、★ が今取り出したマス、✓ が処理済みのマス</figcaption>
 </figure>
 
@@ -530,7 +530,7 @@ while (targets.any()) {          // まだマスが残っている？
 <code>test()</code> は、スライダー型の利き計算で「レイの先に駒があるか」を判定するのに使われます。
 
 <figure>
-<img src="bb_test_example.png" alt="test()の使用例：角のレイが駒にぶつかって止まる" style="max-width: 700px; width: 100%;">
+<img src="images/bb_test_example.png" alt="test()の使用例：角のレイが駒にぶつかって止まる" style="max-width: 700px; width: 100%;">
 <figcaption>5五の角が右上方向にレイを伸ばし、3三の駒で occupied.test() が true → そこで停止</figcaption>
 </figure>
 
@@ -575,7 +575,7 @@ for (int index = 0; index &lt; t.ray_lengths[from][dir]; ++index) {
 <code>set()</code> は、盤面に駒を追加するときにビットボードを更新する場面で使われます。
 
 <figure>
-<img src="bb_set_example.png" alt="set()の使用例：5五に銀を追加" style="max-width: 700px; width: 100%;">
+<img src="images/bb_set_example.png" alt="set()の使用例：5五に銀を追加" style="max-width: 700px; width: 100%;">
 <figcaption>5五のマスに銀を追加 → ビットボードの該当ビットが 0→1 に変化</figcaption>
 </figure>
 
@@ -614,7 +614,7 @@ void Position::add_piece(int square, Color color, PieceType type) {
 <code>set()</code> の逆操作です。
 
 <figure>
-<img src="bb_reset_example.png" alt="reset()の使用例：5五の銀を削除" style="max-width: 700px; width: 100%;">
+<img src="images/bb_reset_example.png" alt="reset()の使用例：5五の銀を削除" style="max-width: 700px; width: 100%;">
 <figcaption>5五のマスから銀を削除 → ビットボードの該当ビットが 1→0 に変化</figcaption>
 </figure>
 
@@ -1001,7 +1001,7 @@ constexpr Bitboard kAllSquares{0xFFFFFFFFFFFFFFFFULL,
 
 <footer class="site-footer">
   <div class="inner">
-    <a class="footer-brand" href="textbook.html"><img src="hayanagi-icon.svg" alt="" width="28" height="28"><span>Hayanagi で学ぶ将棋エンジンの仕組み</span></a>
+    <a class="footer-brand" href="textbook.html"><img src="assets/hayanagi-icon.svg" alt="" width="28" height="28"><span>Hayanagi で学ぶ将棋エンジンの仕組み</span></a>
     <p class="footer-note"><a href="index.html">Hayanagi のトップページ</a> ／ ソースコード: <a href="https://github.com/hnakada123/Hayanagi">github.com/hnakada123/Hayanagi</a></p>
   </div>
 </footer>

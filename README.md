@@ -1001,8 +1001,8 @@ python3 tests/bench_tsume.py build/hayanagi [--baseline /path/to/previous/hayana
 | `BENCHMARK.md` | ベンチマークの計測結果 |
 | `docs/index.html` | Hayanagi の紹介ページ（機能・使い方・主な設定・教材への案内） |
 | `docs/textbook.html`, `docs/chapter*.html` | 将棋エンジンの仕組みを解説するHTML教材（全15章） |
-| `docs/style.css`, `docs/script.js` | 教材のスタイルシートと、章ページの「この章の内容」を見出しから組み立てるスクリプト |
-| `docs/*.png`, `docs/hayanagi-*.svg` | 教材の図版と、ヘッダーなどで使うアイコン（`assets/icon/` の写し） |
+| `docs/assets/` | 教材のスタイルシート（`style.css`）、章ページの「この章の内容」を見出しから組み立てるスクリプト（`script.js`）、ヘッダーなどで使うアイコン（`hayanagi-*.svg`、`assets/icon/` の写し） |
+| `docs/images/` | 教材の図版 |
 | `assets/icon/` | アイコン（SVG、16〜1024px の PNG、`favicon.ico`）。48px 以下は線を太くした `hayanagi-icon-small.svg` から書き出す |
 | `assets/banner/` | README 冒頭のバナー。白地の `hayanagi-banner` と、GitHub のダークモードで使う背景透過の `hayanagi-banner-dark`（それぞれ文字をアウトライン化した SVG と 2 倍解像度の PNG） |
 
