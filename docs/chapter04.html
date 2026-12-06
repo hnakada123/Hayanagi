@@ -56,6 +56,7 @@ public:
     bool apply_usi_move(const std::string&amp; move_text);
 
     std::vector&lt;Move&gt; generate_legal_moves() const;
+    bool is_legal_move(const Move&amp; move) const;
     bool do_move(const Move&amp; move);
     TerminalStatus terminal_status() const;
 
@@ -122,8 +123,17 @@ row 0 が1段目（先手の成りゾーン側）、col 0 が9筋に対応しま
 </p>
 
 <pre><code>int Position::hand_count(Color color, PieceType type) const {
-    return hands_[static_cast&lt;int&gt;(color)][hand_index(type)];
+    const int index = hand_index(type);
+    if (index &lt; 1 || index &gt;= kHandPieceKinds) {
+        return 0;   // 持ち駒にならない駒種（Empty・玉）は 0 枚
+    }
+    return hands_[static_cast&lt;int&gt;(color)][index];
 }</code></pre>
+
+<p>
+<code>hand_index()</code> は Empty なら 0、玉なら 8 を返すため、そのまま添字に使うと未使用の要素や配列の外を読んでしまいます。
+そこで、持ち駒になる駒種（インデックス 1〜7）以外には 0 を返します。
+</p>
 
 <p>
 持ち駒の追加・削除は Zobrist ハッシュの更新と連動しています（後述）。
@@ -305,8 +315,24 @@ if (tokens[2] != "-") {
     }
 }</code></pre>
 
+<h3>手数の読み込み</h3>
+<pre><code>try {
+    constexpr int kMaxSfenMoveNumber = 1000000;
+    std::size_t used = 0;
+    const int number = std::stoi(tokens[3], &amp;used);
+    if (used != tokens[3].size() || number &lt; 1 || number &gt; kMaxSfenMoveNumber) return false;
+    ply_count_ = number - 1;
+} catch (...) {
+    return false;   // 数値でない、または int に収まらない
+}
+
+rebuild_history();</code></pre>
+
 <p>
 最後に手数をパースし、<code>rebuild_history()</code> で履歴の初期ノードを作成してパースは完了です。
+手数は 1 以上 1,000,000 以下だけを受け付けます。<code>2147483647</code>（<code>int</code> の最大値）のような極端な値を受け入れると、
+そこから指し手を進めたときに手数の計算が <code>int</code> の範囲を超えてしまうためです。
+同じ理由で、<code>to_sfen()</code> も手数を 64 ビット整数に広げてから 1 を足して文字列にします。
 </p>
 
 <!-- ======================================== -->
@@ -452,7 +478,8 @@ Zobrist ハッシュは、局面を 64 ビットの整数値（ハッシュキ�
 <h3>splitmix64 による乱数生成</h3>
 <p>
 テーブルの初期化には splitmix64 という高品質な擬似乱数生成器を使います。
-固定シードから決定的に生成されるため、実行ごとに同じテーブルが得られます。
+シードには固定値に<strong>プロセスごとのランダムなソルト</strong>を混ぜたものを使うため、
+テーブルは1回の実行の中では一定ですが、エンジンを起動するたびに変わります（理由は後述）。
 </p>
 
 <pre><code>std::uint64_t splitmix64(std::uint64_t&amp; state) {
@@ -466,6 +493,17 @@ Zobrist ハッシュは、局面を 64 ビットの整数値（ハッシュキ�
 <pre><code>ZobristTables build_zobrist() {
     ZobristTables zobrist;
     std::uint64_t seed = 0x7F4A7C159E3779B9ULL;
+    // プロセスごとのランダムソルトを混ぜ、固定シード由来の Zobrist 衝突攻撃を防ぐ
+    try {
+        std::random_device rd;
+        const std::uint64_t hi = static_cast&lt;std::uint64_t&gt;(rd());
+        const std::uint64_t lo = static_cast&lt;std::uint64_t&gt;(rd());
+        seed ^= (hi &lt;&lt; 32) ^ lo;
+    } catch (...) {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+        seed ^= static_cast&lt;std::uint64_t&gt;(now);
+    }
+    seed = splitmix64(seed);
 
     for (int color = 0; color &lt; 2; ++color) {
         for (int type = 0; type &lt; 15; ++type) {
@@ -485,6 +523,28 @@ Zobrist ハッシュは、局面を 64 ビットの整数値（ハッシュキ�
 
 <p>
 テーブルは <code>static</code> ローカル変数として一度だけ構築され、以降は参照のみで使われます。
+そのため、同じプロセスの中ではすべての <code>Position</code> と探索スレッドが同じテーブルを使い、局面ごとのキーは一致します。
+</p>
+
+<h3>シードにソルトを混ぜる理由</h3>
+<p>
+千日手判定（4.11節）も置換表（第9章）も、ハッシュキーが同じなら同じ局面とみなします。
+シードが固定だと、ソースコードを読めば誰でも同じテーブルを計算でき、
+<strong>キーが一致する別々の局面を前もって探しておく</strong>ことができてしまいます。
+そうした局面を USI の <code>position</code> コマンドで与えれば、千日手の誤判定や置換表の取り違えを狙って起こせます。
+</p>
+
+<p>
+<code>std::random_device</code> から得た 64 ビットのソルトを混ぜると、テーブルは起動するまで決まらないため、このような準備ができなくなります。
+<code>std::random_device</code> は環境によっては例外を投げるので、その場合は時刻（<code>steady_clock</code>）で代用します。
+最後にもう一度 <code>splitmix64()</code> を通して、ソルトのビットをシード全体に行き渡らせます。
+</p>
+
+<p>
+その代わり、ハッシュキーの値は実行のたびに変わります。キーをファイルに保存したり、別のプロセスと比べたりしてはいけません。
+Hayanagi の定跡は SFEN 文字列で引くため影響を受けません（第13章）。
+また、置換表の中での格納位置も実行ごとに変わるため、置換表があふれて上書きが起きるような探索では、
+探索ノード数が実行ごとにわずかに変わることがあります。
 </p>
 
 <h3>ハッシュキーの更新</h3>
@@ -502,17 +562,35 @@ Zobrist ハッシュの最大の利点は<strong>差分更新</strong>です。�
 
 <pre><code>void Position::add_hand_piece(Color color, PieceType type) {
     const int index = hand_index(type);
+    if (index &lt; 1 || index &gt;= kHandPieceKinds) {
+        return;
+    }
     int&amp; count = hands_[static_cast&lt;int&gt;(color)][index];
+    if (count &lt; 0 || count &gt;= kMaxHandCount) {
+        return;
+    }
     position_key_ ^= zobrist().hand[static_cast&lt;int&gt;(color)][index][count];
     ++count;
 }
 
 void Position::remove_hand_piece(Color color, PieceType type) {
     const int index = hand_index(type);
+    if (index &lt; 1 || index &gt;= kHandPieceKinds) {
+        return;
+    }
     int&amp; count = hands_[static_cast&lt;int&gt;(color)][index];
+    if (count &lt;= 0 || count &gt; kMaxHandCount) {
+        return;
+    }
     --count;
     position_key_ ^= zobrist().hand[static_cast&lt;int&gt;(color)][index][count];
 }</code></pre>
+
+<p>
+冒頭の2つの検査は、乱数表 <code>hand[色][駒種][枚数]</code> の範囲外を読まないためのものです。
+持ち駒になる駒種（インデックス 1〜7）以外や、乱数表にない枚数（<code>kMaxHandCount</code> = 18 枚以上への追加、0 枚からの削除）では何もせずに戻ります。
+正しい局面からの指し手ではこれらの条件は成り立たないので、通常の動作には影響しません。
+</p>
 
 <!-- ======================================== -->
 <h2 id="sec-4-11"><span class="sec-num">4.11</span> HistoryNode 連結リスト — 千日手検出</h2>
@@ -526,12 +604,36 @@ Hayanagi はこの判定のために、局面のハッシュキーを連結リ�
     std::uint64_t key = 0;          // 局面のハッシュキー
     Color side_to_move = Color::Black;
     bool side_in_check = false;      // 王手がかかっているか
-    std::shared_ptr&lt;const HistoryNode&gt; previous;  // 前の局面へのリンク
+    std::shared_ptr&lt;HistoryNode&gt; previous;  // 前の局面へのリンク
+
+    ~HistoryNode() {
+        while (previous &amp;&amp; previous.use_count() == 1) {
+            auto next = std::move(previous-&gt;previous);
+            previous = std::move(next);
+        }
+    }
 };</code></pre>
 
 <p>
-<code>std::shared_ptr</code> を使った不変連結リストです。局面をコピーしても履歴は共有されるため、
-探索木の各ノードで独立した履歴チェーンを安全に参照できます。
+<code>std::shared_ptr</code> を使った連結リストです。ノードは作成した後に書き換えません（破棄するときを除く）。
+局面をコピーしても履歴は共有されるため、探索木の各ノードで独立した履歴チェーンを安全に参照できます。
+</p>
+
+<h3>長い履歴の破棄</h3>
+<p>
+<code>shared_ptr</code> の連結リストを既定のデストラクタで破棄すると、先頭のノードの破棄が <code>previous</code> の破棄を呼び、
+それがさらに次の <code>previous</code> の破棄を呼ぶ、という<strong>再帰</strong>になります。
+再帰の深さは手数と同じなので、6 万手のような非常に長い手順の <code>Position</code> を破棄するとスタックがあふれてしまいます。
+</p>
+
+<p>
+そこで、デストラクタではリストをループでたどって1つずつ切り離します。
+<code>previous</code> がこのノードからしか参照されていない（<code>use_count() == 1</code>）間は、
+その先のノードを手元に移してから <code>previous</code> を付け替えます。
+付け替えで解放されるノードは、すでに <code>previous</code> が空なので、再帰は1段で止まります。
+ほかの <code>Position</code> のコピーと共有している部分に来たら、そこから先は持ち主に任せてループを終えます。
+<code>previous-&gt;previous</code> を書き換えるため、リンクは <code>shared_ptr&lt;const HistoryNode&gt;</code> ではなく
+<code>shared_ptr&lt;HistoryNode&gt;</code> になっています。
 </p>
 
 <h3>履歴の構築と追加</h3>
@@ -587,8 +689,8 @@ void Position::append_history() {
     <tr><td>駒種別BB</td><td><code>Bitboard piece_bb_[2][15]</code></td><td>特定の駒の位置を即座に取得</td></tr>
     <tr><td>盤面操作</td><td><code>add/remove_piece()</code></td><td>board_[] とBBの同期を保証</td></tr>
     <tr><td>SFEN</td><td><code>set_sfen() / to_sfen()</code></td><td>標準形式での入出力</td></tr>
-    <tr><td>Zobrist</td><td>splitmix64 + XOR 差分更新</td><td>O(1) での局面識別</td></tr>
-    <tr><td>履歴</td><td><code>shared_ptr</code> 連結リスト</td><td>千日手検出（4回同一局面）</td></tr>
+    <tr><td>Zobrist</td><td>splitmix64（シードにプロセスごとのソルト）+ XOR 差分更新</td><td>O(1) での局面識別</td></tr>
+    <tr><td>履歴</td><td><code>shared_ptr</code> 連結リスト（ループで破棄）</td><td>千日手検出（4回同一局面）</td></tr>
   </tbody>
 </table>
 </div>

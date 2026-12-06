@@ -91,7 +91,8 @@ struct TTEntry {
 <h3>9.1.2 ビットパッキング</h3>
 
 <p>
-メモリ効率のため、TTEntry は 2 つの <code>uint64_t</code>（key と payload）にパックされます。
+メモリ効率のため、TTEntry は key と、それ以外のフィールドをまとめた payload の 2 つの <code>uint64_t</code> にパックされます
+（key は payload との XOR をとった形で格納します。9.1.5 を参照）。
 payload の内部構造は次のとおりです。
 </p>
 
@@ -126,7 +127,7 @@ payload の内部構造は次のとおりです。
 </div>
 
 <p>
-1 エントリあたりわずか 16 バイト（key 8 バイト + payload 8 バイト）で済むため、
+1 エントリあたりわずか 16 バイト（key を埋め込んだ値 8 バイト + payload 8 バイト）で済むため、
 限られたメモリに多くのエントリを格納できます。
 </p>
 
@@ -137,14 +138,10 @@ payload の内部構造は次のとおりです。
 ハッシュの衝突を緩和するため、1 つのインデックスに対して<strong>4 つのスロット</strong>（クラスタ）を持ちます。
 </p>
 
-<p>
-ハッシュの衝突を緩和するため、1 つのインデックスに対して<strong>4 つのスロット</strong>（クラスタ）を持ちます。
-</p>
-
 <pre><code>constexpr std::size_t kTtClusterSize = 4;
 
 struct AtomicTTEntry {
-    std::atomic&lt;std::uint64_t&gt; key{0};
+    std::atomic&lt;std::uint64_t&gt; key_xor_payload{0};
     std::atomic&lt;std::uint64_t&gt; payload{0};
 };
 
@@ -153,35 +150,59 @@ struct AtomicTTCluster {
 };</code></pre>
 
 <p>
-各スロットの key と payload を <code>std::atomic&lt;uint64_t&gt;</code> で保持し、
-ロックなしでマルチスレッド安全な読み書きを実現しています。
+各スロットは payload と、key と payload の XOR（<code>key_xor_payload</code>）を <code>std::atomic&lt;uint64_t&gt;</code> で保持し、
+ロックなしでマルチスレッド安全な読み書きを実現しています。key そのものは保存せず、読むときに
+<code>key_xor_payload ^ payload</code> で復元します。
 </p>
 
-<h3>9.1.5 probe() と store() — acquire-release セマンティクス</h3>
+<h3>9.1.5 probe() と store() — XOR による整合性の検証</h3>
 
 <p><code>probe()</code> は局面キーでクラスタ内の 4 スロットを順に検索します。</p>
 
-<pre><code>for (const AtomicTTEntry&amp; atomic_entry : cluster.entries) {
-    const std::uint64_t stored_key =
-        atomic_entry.key.load(std::memory_order_acquire);
-    if (stored_key != key) { continue; }
-    const std::uint64_t payload =
-        atomic_entry.payload.load(std::memory_order_relaxed);
-    // key を再読みして一貫性を確認（ダブルチェック）
-    if (atomic_entry.key.load(std::memory_order_acquire) == stored_key) {
-        out = unpack_tt_entry(stored_key, payload);
-        return true;
+<pre><code>bool probe(std::uint64_t key, TTEntry&amp; out) const {
+    if (key == 0) {
+        return false;
     }
+    // ...（クラスタの選択）
+    for (const AtomicTTEntry&amp; atomic_entry : cluster.entries) {
+        const std::uint64_t payload =
+            atomic_entry.payload.load(std::memory_order_relaxed);
+        const std::uint64_t key_xor =
+            atomic_entry.key_xor_payload.load(std::memory_order_relaxed);
+        if ((key_xor ^ payload) == key) {
+            out = unpack_tt_entry(key, payload);
+            return true;
+        }
+    }
+    return false;
 }</code></pre>
 
 <p>
-key の読み込みに <code>memory_order_acquire</code>、書き込みに <code>memory_order_release</code> を使い、
-key と payload の一貫性を保証します。payload 読み取り後に key を再読みし、別スレッドによる上書きを検出します。
+payload と <code>key_xor_payload</code> を読み、XOR で復元した値が探している key と一致したときだけ使います。
+別のスレッドの書き込みと重なって、payload と <code>key_xor_payload</code> が別々のエントリのものになっていると、
+復元した値は（ほぼ確実に）key と一致しないため、そのスロットは「見つからなかった」ものとして扱われます。
+こうして、ある局面の key に別の局面の payload を組み合わせて使う誤りを防ぎます（詳しくは第12章）。
+</p>
+
+<p>
+どちらの読み書きも <code>memory_order_relaxed</code> です。正しさを読み書きの順序ではなく XOR の一致で確かめるため、
+順序の保証は必要ありません（64 ビットの atomic 変数1つの読み書きが途中で割れないことだけを使います）。
 </p>
 
 <p><code>store()</code> では、(1) 同一局面が既にあれば上書き（ただし同世代で浅い場合は拒否）、
 (2) 空きスロットがあれば書き込み、(3) 全スロットが埋まっていれば最も古い/浅いエントリを置換します。
-書き込みは常に payload → key の順で、key に <code>memory_order_release</code> を使います。</p>
+書き込む値は先に計算しておきます。</p>
+
+<pre><code>const std::uint64_t packed = pack_tt_payload(entry);
+const std::uint64_t key_xor = entry.key ^ packed;
+// ...（書き込むスロットの選択）
+atomic_entry.payload.store(packed, std::memory_order_relaxed);
+atomic_entry.key_xor_payload.store(key_xor, std::memory_order_relaxed);</code></pre>
+
+<p>
+未使用のスロットは2つの値がどちらも 0 なので、復元した key も 0 になります。
+このため key が 0 の局面は空きスロットと区別できず、<code>probe()</code> と <code>store()</code> の冒頭で扱わないようにしています。
+</p>
 
 <h3>9.1.6 世代管理（next_generation）による置き換え戦略</h3>
 

@@ -132,17 +132,25 @@ Hayanagi では <code>HistoryNode</code> 連結リストを使用してこの判
 
 <h3>HistoryNode 連結リスト</h3>
 
-<pre><code>// position.h 63行目
+<pre><code>// position.h 100行目
 struct HistoryNode {
     std::uint64_t key = 0;
     Color side_to_move = Color::Black;
     bool side_in_check = false;
-    std::shared_ptr&lt;const HistoryNode&gt; previous;
+    std::shared_ptr&lt;HistoryNode&gt; previous;
+
+    ~HistoryNode() {
+        while (previous &amp;&amp; previous.use_count() == 1) {
+            auto next = std::move(previous-&gt;previous);
+            previous = std::move(next);
+        }
+    }
 };</code></pre>
 
 <p>
 各ノードは局面のZobristハッシュ値 (<code>key</code>)、手番 (<code>side_to_move</code>)、王手中か (<code>side_in_check</code>)、
 前の局面へのポインタ (<code>previous</code>) を持ちます。
+デストラクタは、非常に長い履歴を破棄するときに再帰が深くなりすぎないよう、リストをループでたどって解放します（第4章 4.11節）。
 手を指すたびに <code>append_history()</code> で新しいノードが先頭に追加されます。
 </p>
 

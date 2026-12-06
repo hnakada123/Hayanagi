@@ -215,7 +215,7 @@ Hayanagiの置換表（トランスポジションテーブル）は全スレッ
 <h3>AtomicTTEntry / AtomicTTCluster</h3>
 
 <pre><code>struct AtomicTTEntry {
-    std::atomic&lt;std::uint64_t&gt; key{0};
+    std::atomic&lt;std::uint64_t&gt; key_xor_payload{0};
     std::atomic&lt;std::uint64_t&gt; payload{0};
 };
 
@@ -224,41 +224,54 @@ struct AtomicTTCluster {
 };</code></pre>
 
 <p>
-各エントリは <code>key</code>（局面のハッシュ値）と <code>payload</code>（スコア・深さ・最善手・世代などをパックした64ビット値）
-の2つのアトミック変数で構成されます。
+各エントリは <code>payload</code>（スコア・深さ・最善手・世代などをパックした64ビット値）と
+<code>key_xor_payload</code>（局面のハッシュ値 key と payload の XOR）の2つのアトミック変数で構成されます。
+key そのものは持たず、<code>key_xor_payload ^ payload</code> で復元します。
 クラスタサイズは <code>kTtClusterSize = 4</code> で、同一ハッシュインデックスに4エントリを格納できます。
 </p>
 
-<h3>acquire-release memory ordering</h3>
+<h3>XOR による整合性の検証</h3>
 
 <p>
-置換表の読み書きには acquire-release メモリオーダリングが使われています。
+置換表の読み書きでは、key と payload の組が同じ書き込みから来たものかを XOR で確かめます。
 </p>
 
 <pre><code>// 読み取り（probe）
-const std::uint64_t stored_key = atomic_entry.key.load(std::memory_order_acquire);
-// ...
-const std::uint64_t payload = atomic_entry.payload.load(std::memory_order_relaxed);
-if (atomic_entry.key.load(std::memory_order_acquire) == stored_key) {
-    out = unpack_tt_entry(stored_key, payload);
+const std::uint64_t payload =
+    atomic_entry.payload.load(std::memory_order_relaxed);
+const std::uint64_t key_xor =
+    atomic_entry.key_xor_payload.load(std::memory_order_relaxed);
+if ((key_xor ^ payload) == key) {
+    out = unpack_tt_entry(key, payload);
     return true;
 }
 
 // 書き込み（store）
-atomic_entry.payload.store(pack_tt_payload(entry), std::memory_order_relaxed);
-atomic_entry.key.store(entry.key, std::memory_order_release);</code></pre>
+const std::uint64_t packed = pack_tt_payload(entry);
+const std::uint64_t key_xor = entry.key ^ packed;
+atomic_entry.payload.store(packed, std::memory_order_relaxed);
+atomic_entry.key_xor_payload.store(key_xor, std::memory_order_relaxed);</code></pre>
 
 <p>
-書き込み側では、まず <code>payload</code> を <code>relaxed</code> で書き込み、
-次に <code>key</code> を <code>release</code> で書き込みます。
-これにより、読み取り側が <code>acquire</code> で <code>key</code> を読んだとき、
-対応する <code>payload</code> が確実に見えることが保証されます。
+2つの値はそれぞれアトミックに読み書きされますが、2つをまとめて1回で読み書きすることはできません。
+そのため、あるスレッドがスロットを読んでいる途中で別のスレッドが同じスロットに書き込むと、
+読み取り側は「古い書き込みの値」と「新しい書き込みの値」を1つずつ手にすることがあります。
 </p>
 
 <p>
-読み取り側ではさらに、<code>key</code> を2回読んで一致を確認するダブルチェックを行います。
-書き込みの途中で読み取りが割り込んだ場合、keyが変化するため不整合なデータの使用を防げます。
+このとき、<code>key_xor_payload ^ payload</code> は異なる書き込みの値どうしの XOR になるため、
+（64ビットの値が偶然一致しない限り）探している key とは一致しません。読み取り側はそのスロットを「見つからなかった」ものとして扱い、
+食い違ったデータは使われません。2つのスレッドが同時に書き込んで、スロット自体に食い違った組が残った場合も同じです。組が同じ書き込みから来ていれば XOR で元の key に戻るので、通常どおりヒットします。
+正しさを読み書きの順序ではなく値の一致で確かめるため、メモリオーダリングはすべて <code>relaxed</code> で十分です。
 </p>
+
+<div class="note">
+<strong>以前の版のダブルチェック方式</strong><br>
+以前の版は、key を <code>release</code> で書き、読み取り側で key を <code>acquire</code> で2回読んで一致を確かめる
+（ダブルチェック）方式でした。この方式では、別のスレッドが新しい payload を書いた後、まだ key を書き換える前に読み取りが入ると、
+2回読んだ key は古いまま一致し、<strong>古い局面の key に新しい局面の payload</strong> を組み合わせて使ってしまいます。
+XOR 方式はこの食い違いも検出できます。
+</div>
 
 <h3>ロックフリー設計の利点とトレードオフ</h3>
 
@@ -269,8 +282,10 @@ atomic_entry.key.store(entry.key, std::memory_order_release);</code></pre>
 <ul>
   <li><strong>利点:</strong> ロック競合がないため、スレッド数が増えてもスケーラビリティが維持される。
   デッドロックの心配がなく、実装も比較的単純。</li>
-  <li><strong>トレードオフ:</strong> まれにkeyとpayloadの不整合（別のエントリのデータが混在）が発生する可能性がある。
-  ただし、将棋エンジンでは置換表のデータ破損は最悪でも探索効率の低下に留まり、
+  <li><strong>トレードオフ:</strong> 書き込みが重なったスロットは XOR の検証で読み飛ばされるため、まれに置換表を引き損なう。
+  また、別々の局面のハッシュ値が64ビットまで一致する本当の衝突は検出できない。
+  ただし、置換表から得た最善手は生成した合法手の並べ替えに使うだけなので、
+  置換表のデータの誤りは最悪でも探索効率や評価の低下に留まり、
   正しさ（合法手の生成・詰み判定）には影響しない。</li>
 </ul>
 
@@ -375,7 +390,7 @@ Hayanagiの並列探索は以下の設計で構成されています。
   <li>Root Move Splitting により、ルートの候補手を複数スレッドに動的に分配</li>
   <li>各スレッドは独立した <code>Search</code> オブジェクトを持ち、フルウィンドウで negamax を実行</li>
   <li>置換表は <code>AtomicTTEntry</code> によるロックフリー設計で全スレッドから共有</li>
-  <li>acquire-release メモリオーダリングとダブルチェックにより、ロックなしでデータの整合性を確保</li>
+  <li>key と payload の XOR による検証により、ロックなしでデータの整合性を確保</li>
   <li>ノードカウンタは <code>std::atomic</code> で共有し、ノード制限と統計情報に使用</li>
 </ul>
 
