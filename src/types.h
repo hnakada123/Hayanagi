@@ -226,6 +226,11 @@ struct Move {
     bool is_valid() const {
         return to >= 0 && to < kSquareCount && piece != PieceType::Empty;
     }
+
+    bool operator==(const Move& other) const {
+        return from == other.from && to == other.to && piece == other.piece &&
+               promote == other.promote && drop == other.drop;
+    }
 };
 
 enum class TerminalOutcome : int {

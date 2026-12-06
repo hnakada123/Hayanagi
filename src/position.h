@@ -55,6 +55,7 @@ public:
     void generate_checking_moves(std::vector<Move>& moves) const;
     // generate_legal_moves().empty() の否定を、手を列挙せずに求める
     bool has_legal_move() const;
+    bool is_legal_move(const Move& move) const;
 
     bool do_move(const Move& move);
     // 履歴を更新しない軽量な着手と待った。千日手判定を伴わない探索用で、
@@ -100,7 +101,14 @@ private:
         std::uint64_t key = 0;
         Color side_to_move = Color::Black;
         bool side_in_check = false;
-        std::shared_ptr<const HistoryNode> previous;
+        std::shared_ptr<HistoryNode> previous;
+
+        ~HistoryNode() {
+            while (previous && previous.use_count() == 1) {
+                auto next = std::move(previous->previous);
+                previous = std::move(next);
+            }
+        }
     };
 
     enum class MoveSelection : int {
@@ -146,7 +154,7 @@ private:
     int ply_count_ = 0;
     std::uint64_t position_key_ = 0;
     std::uint64_t board_key_ = 0;
-    std::shared_ptr<const HistoryNode> history_;
+    std::shared_ptr<HistoryNode> history_;
     PositionRules rules_{};
 
     void clear();

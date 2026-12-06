@@ -350,6 +350,51 @@ void test_special_rules() {
     CHECK(position.generate_checking_moves().empty());
 }
 
+void test_security_regressions() {
+    // M14: set_sfen の過大な手数を拒否し、上限内の手数では to_sfen() が負数にならない
+    {
+        Position pos;
+        CHECK(!pos.set_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 2147483647"));
+        CHECK(pos.set_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1000000"));
+        const std::string sfen = pos.to_sfen();
+        CHECK(sfen.find(" - 1000000") != std::string::npos);
+    }
+
+    // A1: is_legal_move が合法手を受け入れ、非合法手・偽の駒打ちを拒否する
+    {
+        Position pos;
+        pos.set_startpos();
+        const auto legal_moves = pos.generate_legal_moves();
+        CHECK(!legal_moves.empty());
+        CHECK(pos.is_legal_move(legal_moves.front()));
+
+        Move illegal_jump;
+        illegal_jump.from = *square_from_usi("7g");
+        illegal_jump.to = *square_from_usi("7a");
+        illegal_jump.piece = PieceType::Pawn;
+        CHECK(!pos.is_legal_move(illegal_jump));
+
+        Move illegal_drop;
+        illegal_drop.to = *square_from_usi("5e");
+        illegal_drop.piece = PieceType::Pawn;
+        illegal_drop.drop = true;
+        CHECK(!pos.is_legal_move(illegal_drop));
+    }
+
+    // A2: 非常に深い履歴チェーンを持つ Position の破棄がスタックオーバーフローを起こさない
+    {
+        Position pos;
+        pos.set_startpos();
+        for (int i = 0; i < 15000; ++i) {
+            CHECK(pos.apply_usi_move("2h3h"));
+            CHECK(pos.apply_usi_move("8b7b"));
+            CHECK(pos.apply_usi_move("3h2h"));
+            CHECK(pos.apply_usi_move("7b8b"));
+        }
+        CHECK(pos.to_sfen().find(" 60001") != std::string::npos);
+    }
+}
+
 }  // namespace
 
 int run_position_tests() {
@@ -357,5 +402,6 @@ int run_position_tests() {
     test_special_rules();
     test_startpos_playouts();
     test_random_positions();
+    test_security_regressions();
     return test_support::failure_count();
 }

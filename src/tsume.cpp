@@ -85,15 +85,33 @@ Move TsumeSearch::unpack_move(std::uint16_t packed, const Position& position) {
     }
     if (from >= kDropFromBase) {
         const int piece = from - kDropFromBase;
-        if (piece <= 0 || piece >= kHandPieceKinds) {
+        if (piece <= 0 || piece >= kHandPieceKinds || move.promote) {
+            return Move{};
+        }
+        const PieceType pt = static_cast<PieceType>(piece);
+        if (position.hand_count(position.side_to_move(), pt) <= 0 ||
+            !is_empty(position.piece_at(move.to))) {
             return Move{};
         }
         move.drop = true;
         move.from = -1;
-        move.piece = static_cast<PieceType>(piece);
+        move.piece = pt;
     } else if (from < kSquareCount) {
+        const int from_piece = position.piece_at(from);
+        if (is_empty(from_piece) || piece_color(from_piece) != position.side_to_move()) {
+            return Move{};
+        }
+        const int to_piece = position.piece_at(move.to);
+        if (!is_empty(to_piece) &&
+            (piece_color(to_piece) == position.side_to_move() ||
+             piece_type(to_piece) == PieceType::King)) {
+            return Move{};
+        }
         move.from = from;
-        move.piece = piece_type(position.piece_at(from));
+        move.piece = piece_type(from_piece);
+        if (move.promote && !can_promote(move.piece)) {
+            return Move{};
+        }
     } else {
         return Move{};
     }
@@ -342,9 +360,17 @@ TsumeResult TsumeSearch::solve(const Position& position, Color attacker, int max
 
     TsumeResult result;
     const int first = position_.side_to_move() == attacker ? 1 : 0;
-    for (int depth = first; depth <= max_plies; depth += 2) {
-        result = visit(depth, 0);
-        if (result.status != TsumeStatus::Limit) break;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        for (int depth = first; depth <= max_plies; depth += 2) {
+            result = visit(depth, 0);
+            if (result.status != TsumeStatus::Limit) break;
+        }
+        if (!result.move.is_valid() || position_.is_legal_move(result.move)) {
+            break;
+        }
+        // ハッシュ衝突等で非合法手が置換表から返った場合は世代を進めて1度だけ再探索する
+        new_generation();
+        result = TsumeResult{TsumeStatus::Limit, {}, 0, 0};
     }
     result.nodes = nodes_;
     return result;

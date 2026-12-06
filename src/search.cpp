@@ -82,7 +82,7 @@ struct TTEntry {
 };
 
 struct AtomicTTEntry {
-    std::atomic<std::uint64_t> key{0};
+    std::atomic<std::uint64_t> key_xor_payload{0};
     std::atomic<std::uint64_t> payload{0};
 };
 
@@ -181,18 +181,18 @@ public:
     }
 
     bool probe(std::uint64_t key, TTEntry& out) const {
+        if (key == 0) {
+            return false;
+        }
         const TTStorage& storage = storage_;
         const std::size_t cluster_index = index_for(key, storage.cluster_mask);
         const AtomicTTCluster& cluster = storage.data[cluster_index];
 
         for (const AtomicTTEntry& atomic_entry : cluster.entries) {
-            const std::uint64_t stored_key = atomic_entry.key.load(std::memory_order_acquire);
-            if (stored_key != key) {
-                continue;
-            }
             const std::uint64_t payload = atomic_entry.payload.load(std::memory_order_relaxed);
-            if (atomic_entry.key.load(std::memory_order_acquire) == stored_key) {
-                out = unpack_tt_entry(stored_key, payload);
+            const std::uint64_t key_xor = atomic_entry.key_xor_payload.load(std::memory_order_relaxed);
+            if ((key_xor ^ payload) == key) {
+                out = unpack_tt_entry(key, payload);
                 return true;
             }
         }
@@ -200,28 +200,34 @@ public:
     }
 
     void store(const TTEntry& entry) {
+        if (entry.key == 0) {
+            return;
+        }
         const TTStorage& storage = storage_;
         const std::size_t cluster_index = index_for(entry.key, storage.cluster_mask);
         AtomicTTCluster& cluster = storage.data[cluster_index];
         AtomicTTEntry* replacement = &cluster.entries.front();
         TTEntry replacement_entry;
         bool replacement_initialized = false;
+        const std::uint64_t packed = pack_tt_payload(entry);
+        const std::uint64_t key_xor = entry.key ^ packed;
 
         for (AtomicTTEntry& atomic_entry : cluster.entries) {
-            const std::uint64_t stored_key = atomic_entry.key.load(std::memory_order_acquire);
-            const TTEntry current = unpack_tt_entry(stored_key,
-                                                    atomic_entry.payload.load(std::memory_order_relaxed));
+            const std::uint64_t cur_payload = atomic_entry.payload.load(std::memory_order_relaxed);
+            const std::uint64_t cur_key_xor = atomic_entry.key_xor_payload.load(std::memory_order_relaxed);
+            const std::uint64_t stored_key = cur_key_xor ^ cur_payload;
+            const TTEntry current = unpack_tt_entry(stored_key, cur_payload);
             if (stored_key == entry.key) {
                 if (current.depth > entry.depth && current.generation == entry.generation) {
                     return;
                 }
-                atomic_entry.payload.store(pack_tt_payload(entry), std::memory_order_relaxed);
-                atomic_entry.key.store(entry.key, std::memory_order_release);
+                atomic_entry.payload.store(packed, std::memory_order_relaxed);
+                atomic_entry.key_xor_payload.store(key_xor, std::memory_order_relaxed);
                 return;
             }
             if (stored_key == 0) {
-                atomic_entry.payload.store(pack_tt_payload(entry), std::memory_order_relaxed);
-                atomic_entry.key.store(entry.key, std::memory_order_release);
+                atomic_entry.payload.store(packed, std::memory_order_relaxed);
+                atomic_entry.key_xor_payload.store(key_xor, std::memory_order_relaxed);
                 return;
             }
             if (!replacement_initialized ||
@@ -233,8 +239,8 @@ public:
             }
         }
 
-        replacement->payload.store(pack_tt_payload(entry), std::memory_order_relaxed);
-        replacement->key.store(entry.key, std::memory_order_release);
+        replacement->payload.store(packed, std::memory_order_relaxed);
+        replacement->key_xor_payload.store(key_xor, std::memory_order_relaxed);
     }
 
     int hashfull_permille(std::uint8_t generation) const {
@@ -251,11 +257,13 @@ public:
             const std::size_t cluster_index = entry_index / kTtClusterSize;
             const std::size_t slot = entry_index % kTtClusterSize;
             const AtomicTTEntry& atomic_entry = storage.data[cluster_index].entries[slot];
-            const std::uint64_t key = atomic_entry.key.load(std::memory_order_acquire);
+            const std::uint64_t payload = atomic_entry.payload.load(std::memory_order_relaxed);
+            const std::uint64_t key =
+                atomic_entry.key_xor_payload.load(std::memory_order_relaxed) ^ payload;
             if (key == 0) {
                 continue;
             }
-            const TTEntry entry = unpack_tt_entry(key, atomic_entry.payload.load(std::memory_order_relaxed));
+            const TTEntry entry = unpack_tt_entry(key, payload);
             if (entry.generation == generation) {
                 ++used;
             }

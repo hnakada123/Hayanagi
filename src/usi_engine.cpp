@@ -224,6 +224,10 @@ bool load_position_from_tokens(const std::vector<std::string>& tokens,
     if (index < tokens.size()) {
         if (tokens[index] != "moves") return false;
         ++index;
+        constexpr std::size_t kMaxPositionMoves = 500000;
+        if (tokens.size() - index > kMaxPositionMoves) {
+            return false;
+        }
         for (; index < tokens.size(); ++index) {
             if (!next.apply_usi_move(tokens[index])) {
                 return false;
@@ -859,14 +863,14 @@ void UsiEngine::run_bench(const std::string& line) {
     std::uint64_t node_limit = 0;
     for (std::size_t i = 1; i < tokens.size(); ++i) {
         if (tokens[i] == "depth" && i + 1 < tokens.size()) {
-            depth = std::max(1, parse_int(tokens[++i], depth));
+            depth = std::clamp(parse_int(tokens[++i], depth), 1, kMaxDepth);
             depth_explicit = true;
         } else if (tokens[i] == "nodes" && i + 1 < tokens.size()) {
             node_limit = std::max<std::uint64_t>(1, parse_uint64(tokens[++i], 0));
         } else if (tokens[i] == "current") {
             current_only = true;
         } else if (i == 1) {
-            depth = std::max(1, parse_int(tokens[i], depth));
+            depth = std::clamp(parse_int(tokens[i], depth), 1, kMaxDepth);
             depth_explicit = true;
         }
     }
@@ -1005,13 +1009,14 @@ void UsiEngine::run_perft(const std::string& line) {
     int depth = 1;
     bool divide = false;
     const auto tokens = split_tokens(line);
+    constexpr int kMaxPerftDepth = 64;
     for (std::size_t i = 1; i < tokens.size(); ++i) {
         if (tokens[i] == "depth" && i + 1 < tokens.size()) {
-            depth = std::max(0, parse_int(tokens[++i], depth));
+            depth = std::clamp(parse_int(tokens[++i], depth), 0, kMaxPerftDepth);
         } else if (tokens[i] == "divide") {
             divide = true;
         } else if (i == 1) {
-            depth = std::max(0, parse_int(tokens[i], depth));
+            depth = std::clamp(parse_int(tokens[i], depth), 0, kMaxPerftDepth);
         }
     }
 

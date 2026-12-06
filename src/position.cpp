@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <initializer_list>
 #include <limits>
+#include <random>
 #include <sstream>
 
 namespace shogi {
@@ -219,6 +221,17 @@ const Tables& tables() {
 ZobristTables build_zobrist() {
     ZobristTables zobrist;
     std::uint64_t seed = 0x7F4A7C159E3779B9ULL;
+    // プロセスごとのランダムソルトを混ぜ、固定シード由来の Zobrist 衝突攻撃を防ぐ
+    try {
+        std::random_device rd;
+        const std::uint64_t hi = static_cast<std::uint64_t>(rd());
+        const std::uint64_t lo = static_cast<std::uint64_t>(rd());
+        seed ^= (hi << 32) ^ lo;
+    } catch (...) {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+        seed ^= static_cast<std::uint64_t>(now);
+    }
+    seed = splitmix64(seed);
 
     for (int color = 0; color < 2; ++color) {
         for (int type = 0; type < 15; ++type) {
@@ -495,14 +508,26 @@ void Position::remove_piece(int square) {
 
 void Position::add_hand_piece(Color color, PieceType type) {
     const int index = hand_index(type);
+    if (index < 1 || index >= kHandPieceKinds) {
+        return;
+    }
     int& count = hands_[static_cast<int>(color)][index];
+    if (count < 0 || count >= kMaxHandCount) {
+        return;
+    }
     position_key_ ^= zobrist().hand[static_cast<int>(color)][index][count];
     ++count;
 }
 
 void Position::remove_hand_piece(Color color, PieceType type) {
     const int index = hand_index(type);
+    if (index < 1 || index >= kHandPieceKinds) {
+        return;
+    }
     int& count = hands_[static_cast<int>(color)][index];
+    if (count <= 0 || count > kMaxHandCount) {
+        return;
+    }
     --count;
     position_key_ ^= zobrist().hand[static_cast<int>(color)][index][count];
 }
@@ -612,9 +637,10 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
     }
 
     try {
+        constexpr int kMaxSfenMoveNumber = 1000000;
         std::size_t used = 0;
         const int number = std::stoi(tokens[3], &used);
-        if (used != tokens[3].size() || number < 1) return false;
+        if (used != tokens[3].size() || number < 1 || number > kMaxSfenMoveNumber) return false;
         ply_count_ = number - 1;
     } catch (...) {
         return false;
@@ -625,7 +651,21 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
 }
 
 int Position::hand_count(Color color, PieceType type) const {
-    return hands_[static_cast<int>(color)][hand_index(type)];
+    const int index = hand_index(type);
+    if (index < 1 || index >= kHandPieceKinds) {
+        return 0;
+    }
+    return hands_[static_cast<int>(color)][index];
+}
+
+bool Position::is_legal_move(const Move& move) const {
+    if (!move.is_valid()) {
+        return false;
+    }
+    const auto legal_moves = generate_legal_moves();
+    return std::any_of(legal_moves.begin(), legal_moves.end(), [&](const Move& legal) {
+        return legal == move;
+    });
 }
 
 bool Position::do_move(const Move& move) {
@@ -925,7 +965,7 @@ std::string Position::to_sfen_without_ply() const {
 std::string Position::to_sfen() const {
     std::string sfen = to_sfen_without_ply();
     sfen += ' ';
-    sfen += std::to_string(ply_count_ + 1);
+    sfen += std::to_string(static_cast<std::int64_t>(ply_count_) + 1);
     return sfen;
 }
 
