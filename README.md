@@ -11,8 +11,8 @@ Hayanagi は、C++17 で実装した USI プロトコル対応の最小構成将
 通常対局用の探索に加えて、詰将棋用の詰み探索（`TsumeSearch`）を備え、
 将棋 GUI [ShogiBoardQ](https://github.com/hnakada123/ShogiBoardQ) に静的ライブラリとして組み込まれています。
 
-- 現在のバージョン: **1.5.5**（[変更履歴](#バージョンと変更履歴)）
-- USI の `id name` は `Hayanagi 1.5.5`。`./build/hayanagi --version` でも表示できます
+- 現在のバージョン: **1.5.6**（[変更履歴](#バージョンと変更履歴)）
+- USI の `id name` は `Hayanagi 1.5.6`。`./build/hayanagi --version` でも表示できます
 - CMake の生成実行ファイル名は `hayanagi`、組み込み用の静的ライブラリは `hayanagi_tsume`
 - 合法手生成、終局判定、通常探索、詰み探索、`bench` / `perft` をひととおり実装
 - 機能・使い方・主な設定は紹介ページ <https://hnakada123.github.io/Hayanagi/> にまとめています（ソースは [`docs/index.html`](docs/index.html)）
@@ -79,7 +79,7 @@ cmake --build build
 ## 実行例
 
 ```bash
-./build/hayanagi --version   # Hayanagi 1.5.5
+./build/hayanagi --version   # Hayanagi 1.5.6
 ./build/hayanagi             # USI エンジンとして起動
 ```
 
@@ -94,10 +94,10 @@ go nodes 5000
 quit
 ```
 
-`usi` に対しては次のように応答します（`Hayanagi 1.5.5` の出力）。
+`usi` に対しては次のように応答します（`Hayanagi 1.5.6` の出力）。
 
 ```text
-id name Hayanagi 1.5.5
+id name Hayanagi 1.5.6
 id author hnakada123
 option name USI_Ponder type check default false
 option name MultiPV type spin default 1 min 1 max 32
@@ -1010,10 +1010,11 @@ python3 tests/bench_tsume.py build/hayanagi [--baseline /path/to/previous/hayana
 
 バージョンは `src/version.h` の `HAYANAGI_VERSION` が唯一の定義元で、CMake の `project(... VERSION)`、
 USI の `id name`、`--version` はすべてここから読みます。リリース時はこの値と本節を更新し、
-同じ番号のタグ（`v1.5.5` など）を付けます。ShogiBoardQ はタグで指定した版をサブモジュールとして参照します。
+同じ番号のタグ（`v1.5.6` など）を付けます。ShogiBoardQ はタグで指定した版をサブモジュールとして参照します。
 
 | バージョン | タグ | 日付 | 概要 |
 |---|---|---|---|
+| 1.5.6 | [v1.5.6](https://github.com/hnakada123/Hayanagi/releases/tag/v1.5.6) | 2026-12-07 | 詰み探索の置換表で証明が追い出され、まれに探索が終わらなくなる不具合の修正 |
 | 1.5.5 | [v1.5.5](https://github.com/hnakada123/Hayanagi/releases/tag/v1.5.5) | 2026-12-06 | セキュリティ監査の指摘事項の修正（Zobrist ソルト、置換表の手の合法性検証、深い履歴の破棄、入力の上限検査） |
 | 1.5.4 | [v1.5.4](https://github.com/hnakada123/Hayanagi/releases/tag/v1.5.4) | 2026-11-30 | macOS でも相対パスの `BookDir` を実行ファイルの場所から解決 |
 | 1.5.3 | [v1.5.3](https://github.com/hnakada123/Hayanagi/releases/tag/v1.5.3) | 2026-11-30 | 打ち歩詰め判定の範囲外読み取りの修正、詰将棋探索・編集向け Position API の公開 |
@@ -1026,6 +1027,13 @@ USI の `id name`、`--version` はすべてここから読みます。リリー
 | 1.1.0 | [v1.1.0](https://github.com/hnakada123/Hayanagi/releases/tag/v1.1.0) | 2026-09-28 | 詰み確認・詰将棋・perft の並列化、ワーカー再利用、逐次処理の高速化 |
 | 1.0.1 | [v1.0.1](https://github.com/hnakada123/Hayanagi/releases/tag/v1.0.1) | 2026-09-25 | Clang での `-Wsign-conversion` 警告を解消（ShogiBoardQ が参照中） |
 | 1.0.0 | [v1.0.0](https://github.com/hnakada123/Hayanagi/releases/tag/v1.0.0) | 2026-09-25 | 詰み探索と局面処理の高速化、ベンチマーク、単体テスト、バージョン情報 |
+
+### 1.5.6（2026-12-07）
+
+- 詰み探索（`TsumeSearch`）の置換表で、バケットの4枠がすべて詰み・不詰の証明で埋まっているときに、浅い深さ打ち切りの結果を保存しようとして証明を追い出していた不具合を修正しました。証明を失うと深い反復でその部分木を証明し直すことになり、探索量が爆発して答えが返らなくなることがありました。1.5.5 で Zobrist キーにプロセスごとのソルトを混ぜるようになってから、31手詰の局面でおよそ3〜4%のプロセスがこの状態になっていました。
+- 証明で埋まったバケットに書き込むときは、表を拡張できれば2倍に拡張して入れ直し、できなければ（上限サイズに達しているか並列探索中の共有表のとき）証明を証明以外の結果で上書きしないようにしました。表の上限（32 MB）は変わりません。
+- ランダムなソルト300通りで31手詰2局面を1スレッド・4スレッドで解き、1.5.5 では11通りが5秒以内に終わらなかったのに対し、1.5.6 ではすべて0.2秒以内に正しい手と手数を返すことを確認しました。
+- 通常探索の結果（`bench` の探索ノード数と最善手）、平手初期局面の perft、詰み探索ベンチマークの結果（手と手数）は 1.5.5 から変わりません。同梱定跡も 1.5.5 と同一です。
 
 ### 1.5.5（2026-12-06）
 
