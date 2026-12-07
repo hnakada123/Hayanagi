@@ -9,6 +9,8 @@ namespace {
 constexpr std::uint16_t kMoveValid = 1U << 15;
 constexpr std::uint16_t kMovePromote = 1U << 14;
 constexpr int kDropFromBase = kSquareCount;  // 打つ手は from 欄に 81 + 駒種を入れる
+// 置換表の置き換え価値。証明（詰み・不詰）は深さ打ち切り（深さ + 1）より常に高い。
+constexpr int kProofValue = 1000;
 
 bool is_abort(TsumeStatus status) {
     return status == TsumeStatus::Timeout || status == TsumeStatus::Cancelled;
@@ -148,7 +150,7 @@ void TsumeSearch::insert_entry(const Entry& entry) {
         int value = -1;
         if (cur.generation == generation_) {
             value = (cur.mate_plies != kUnknown || (cur.flags & kFlagNoMate) != 0)
-                        ? 1000
+                        ? kProofValue
                         : (cur.limit_depth == kUnknown ? 0 : cur.limit_depth + 1);
         }
         if (value < victim_value) {
@@ -242,13 +244,27 @@ void TsumeSearch::store(std::uint64_t key, int remaining, const TsumeResult& res
         int value = -1;
         if (cur.generation == generation_) {
             value = (cur.mate_plies != kUnknown || (cur.flags & kFlagNoMate) != 0)
-                        ? 1000
+                        ? kProofValue
                         : (cur.limit_depth == kUnknown ? 0 : cur.limit_depth + 1);
         }
         if (value < victim_value) {
             victim_value = value;
             target = &bucket[i];
             replaced_empty = (value < 0);
+        }
+    }
+
+    // バケットが現世代の証明（詰み・不詰）で埋まっているとき、証明を追い出すと
+    // 深い反復でその部分木を証明し直すことになり、探索量が爆発することがある。
+    // 表を拡張できるなら拡張して入れ直し、できなければ証明を浅い打ち切り結果で上書きしない。
+    if (!found && victim_value >= kProofValue) {
+        if (!shared_table_ && table_size_ < kMaxTableSize) {
+            grow_table(table_size_ * 2);
+            store(key, remaining, result);
+            return;
+        }
+        if (result.status != TsumeStatus::Mate && result.status != TsumeStatus::NoMate) {
+            return;
         }
     }
 
