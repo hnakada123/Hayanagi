@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -97,6 +98,9 @@ public:
     static Bitboard between_squares(int from, int to);
 
 private:
+    struct EmptyTag {};
+    explicit Position(EmptyTag) { clear(); }
+
     struct HistoryNode {
         std::uint64_t key = 0;
         Color side_to_move = Color::Black;
@@ -105,6 +109,7 @@ private:
 
         ~HistoryNode() {
             while (previous && previous.use_count() == 1) {
+                std::atomic_thread_fence(std::memory_order_acquire);
                 auto next = std::move(previous->previous);
                 previous = std::move(next);
             }

@@ -1,11 +1,14 @@
 // Position の合法手生成・王手生成・make/unmake を、独立した単純な参照実装と突き合わせる。
 
+#include "book.h"
 #include "position.h"
 #include "test_support.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <random>
 #include <string>
 #include <vector>
@@ -392,6 +395,57 @@ void test_security_regressions() {
             CHECK(pos.apply_usi_move("7b8b"));
         }
         CHECK(pos.to_sfen().find(" 60001") != std::string::npos);
+    }
+
+    // L8: Move::is_valid() が不正な from / drop / promote を拒否し、static_exchange_eval が範囲外 to を拒否し、
+    //     set_sfen() 失敗時に元の局面が破壊されないこと
+    {
+        Move bad_from;
+        bad_from.from = -1;
+        bad_from.to = *square_from_usi("7f");
+        bad_from.piece = PieceType::Pawn;
+        bad_from.drop = false;
+        CHECK(!bad_from.is_valid());
+
+        Move bad_drop;
+        bad_drop.from = 0;
+        bad_drop.to = *square_from_usi("5e");
+        bad_drop.piece = PieceType::Pawn;
+        bad_drop.drop = true;
+        CHECK(!bad_drop.is_valid());
+
+        Move bad_king_drop;
+        bad_king_drop.from = -1;
+        bad_king_drop.to = *square_from_usi("5e");
+        bad_king_drop.piece = PieceType::King;
+        bad_king_drop.drop = true;
+        CHECK(!bad_king_drop.is_valid());
+
+        Position pos;
+        pos.set_startpos();
+        const std::string before = pos.to_sfen();
+        Move out_of_range_to;
+        out_of_range_to.from = *square_from_usi("7g");
+        out_of_range_to.to = 99;
+        out_of_range_to.piece = PieceType::Pawn;
+        CHECK(pos.static_exchange_eval(out_of_range_to) == 0);
+        CHECK(!pos.set_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - badply"));
+        CHECK(pos.to_sfen() == before);
+    }
+
+    // M5: Book::load() が長大行およびディレクトリ等の非通常ファイルを拒否すること
+    {
+        Book book;
+        CHECK(!book.load("."));
+        const auto tmp = std::filesystem::temp_directory_path() / "hayanagi_sec_longline_test.db";
+        {
+            std::ofstream out(tmp, std::ios::binary);
+            out << "sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1\n";
+            out << std::string(70000, 'A') << '\n';
+        }
+        CHECK(!book.load(tmp.string()));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
     }
 }
 

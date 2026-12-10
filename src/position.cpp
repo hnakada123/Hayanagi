@@ -537,7 +537,8 @@ void Position::set_startpos() {
 }
 
 bool Position::set_sfen(const std::string& sfen, bool tsume) {
-    clear();
+    Position parsed(EmptyTag{});
+    parsed.rules_ = rules_;
     const auto tokens = split_tokens(sfen);
     if (tokens.size() != 4) {
         return false;
@@ -584,8 +585,8 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
         }
         const Color color =
             std::isupper(static_cast<unsigned char>(ch)) ? Color::Black : Color::White;
-        if (type == PieceType::King && find_king(color) != -1) return false;
-        add_piece(make_square(row, col), color, type);
+        if (type == PieceType::King && parsed.find_king(color) != -1) return false;
+        parsed.add_piece(make_square(row, col), color, type);
         ++col;
         promoted = false;
     }
@@ -594,11 +595,11 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
     }
 
     if (tokens[1] == "b") {
-        side_to_move_ = Color::Black;
+        parsed.side_to_move_ = Color::Black;
     } else if (tokens[1] == "w") {
-        side_to_move_ = Color::White;
-        position_key_ ^= zobrist().side_to_move;
-        board_key_ ^= zobrist().side_to_move;
+        parsed.side_to_move_ = Color::White;
+        parsed.position_key_ ^= zobrist().side_to_move;
+        parsed.board_key_ ^= zobrist().side_to_move;
     } else {
         return false;
     }
@@ -621,7 +622,7 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
             const Color color =
                 std::isupper(static_cast<unsigned char>(ch)) ? Color::Black : Color::White;
             for (int remaining = std::max(count, 1); remaining > 0; --remaining) {
-                add_hand_piece(color, piece.value());
+                parsed.add_hand_piece(color, piece.value());
             }
             count = 0;
         }
@@ -630,8 +631,8 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
         }
     }
 
-    const bool black_missing = find_king(Color::Black) == -1;
-    const bool white_missing = find_king(Color::White) == -1;
+    const bool black_missing = parsed.find_king(Color::Black) == -1;
+    const bool white_missing = parsed.find_king(Color::White) == -1;
     if (tsume ? (black_missing && white_missing) : (black_missing || white_missing)) {
         return false;
     }
@@ -641,12 +642,13 @@ bool Position::set_sfen(const std::string& sfen, bool tsume) {
         std::size_t used = 0;
         const int number = std::stoi(tokens[3], &used);
         if (used != tokens[3].size() || number < 1 || number > kMaxSfenMoveNumber) return false;
-        ply_count_ = number - 1;
+        parsed.ply_count_ = number - 1;
     } catch (...) {
         return false;
     }
 
-    rebuild_history();
+    parsed.rebuild_history();
+    *this = std::move(parsed);
     return true;
 }
 
@@ -825,7 +827,8 @@ bool Position::gives_check(const Move& move) const {
 }
 
 int Position::static_exchange_eval(const Move& move) const {
-    if (move.drop || move.from < 0 || move.from >= kSquareCount) {
+    if (move.drop || move.from < 0 || move.from >= kSquareCount ||
+        move.to < 0 || move.to >= kSquareCount) {
         return 0;
     }
 

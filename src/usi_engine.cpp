@@ -16,6 +16,14 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 namespace shogi {
@@ -332,6 +340,21 @@ const std::array<BenchCase, 6>& bench_suite() {
     return kSuite;
 }
 
+// BookFile オプションがディレクトリ区切りや相対遷移を含まない単純ファイル名かを検証する。
+bool is_safe_book_filename(const std::string& name) {
+    if (name.empty() || name == "." || name == "..") {
+        return false;
+    }
+    for (unsigned char ch : name) {
+        if (ch == '/' || ch == '\\' || ch == ':' || ch < 0x20U) {
+            return false;
+        }
+    }
+    const std::filesystem::path p(name);
+    return !p.is_absolute() && !p.has_root_name() && !p.has_root_directory() &&
+           p.filename() == p;
+}
+
 // 実行ファイルの実体があるディレクトリを返す。取得できない環境では空のパスを返し、
 // 呼び出し側は作業ディレクトリ基準の解決に戻る。
 std::filesystem::path executable_directory() {
@@ -350,6 +373,24 @@ std::filesystem::path executable_directory() {
         }
     }
     buffer.resize(std::strlen(buffer.c_str()));
+    const auto resolved = fs::canonical(fs::path(buffer), ec);
+#elif defined(_WIN32)
+    std::wstring buffer(1024, L'\0');
+    DWORD len = 0;
+    for (;;) {
+        len = ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (len == 0) {
+            return {};
+        }
+        if (len < buffer.size()) {
+            buffer.resize(len);
+            break;
+        }
+        if (buffer.size() >= 32768) {
+            return {};
+        }
+        buffer.resize(buffer.size() * 2);
+    }
     const auto resolved = fs::canonical(fs::path(buffer), ec);
 #else
     const auto resolved = fs::read_symlink("/proc/self/exe", ec);
@@ -442,21 +483,26 @@ void UsiEngine::handle_line(const std::string& line) {
     }
     if (line == "isready") {
         if (!book_loaded_ && usi_own_book_ && book_file_ != "no_book") {
-            namespace fs = std::filesystem;
-            fs::path book_path;
-            fs::path dir(book_dir_);
-            if (dir.is_absolute()) {
-                book_path = dir / book_file_;
+            if (!is_safe_book_filename(book_file_)) {
+                ProtocolOutput{} << "info string invalid book file " << book_file_ << std::endl;
+                book_loaded_ = true;
             } else {
-                const fs::path exe_dir = executable_directory();
-                book_path = exe_dir.empty() ? dir / book_file_ : exe_dir / dir / book_file_;
+                namespace fs = std::filesystem;
+                fs::path book_path;
+                fs::path dir(book_dir_);
+                if (dir.is_absolute()) {
+                    book_path = dir / book_file_;
+                } else {
+                    const fs::path exe_dir = executable_directory();
+                    book_path = exe_dir.empty() ? dir / book_file_ : exe_dir / dir / book_file_;
+                }
+                if (book_.load(book_path.string())) {
+                    ProtocolOutput{} << "info string book loaded " << book_path.string() << std::endl;
+                } else {
+                    ProtocolOutput{} << "info string book not found " << book_path.string() << std::endl;
+                }
+                book_loaded_ = true;
             }
-            if (book_.load(book_path.string())) {
-                ProtocolOutput{} << "info string book loaded " << book_path.string() << std::endl;
-            } else {
-                ProtocolOutput{} << "info string book not found " << book_path.string() << std::endl;
-            }
-            book_loaded_ = true;
         }
         ProtocolOutput{} << "readyok" << std::endl;
         return;
@@ -599,7 +645,7 @@ void UsiEngine::set_option(const std::string& line) {
             book_loaded_ = false;
         }
     } else if (tokens[2] == "BookFile") {
-        if (!value_token.empty()) {
+        if (value_token == "no_book" || is_safe_book_filename(value_token)) {
             book_file_ = value_token;
             book_loaded_ = false;
         }

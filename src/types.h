@@ -224,7 +224,16 @@ struct Move {
     bool drop = false;
 
     bool is_valid() const {
-        return to >= 0 && to < kSquareCount && piece != PieceType::Empty;
+        if (to < 0 || to >= kSquareCount || piece == PieceType::Empty) {
+            return false;
+        }
+        if (drop) {
+            const int piece_idx = static_cast<int>(piece);
+            return from == -1 && !promote &&
+                   piece_idx >= static_cast<int>(PieceType::Pawn) &&
+                   piece_idx <= static_cast<int>(PieceType::Rook);
+        }
+        return from >= 0 && from < kSquareCount && from != to;
     }
 
     bool operator==(const Move& other) const {

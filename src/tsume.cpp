@@ -171,9 +171,15 @@ void TsumeSearch::grow_table(std::size_t new_size) {
     if (new_size <= table_size_) {
         return;
     }
+    std::unique_ptr<AtomicEntry[]> next_table;
+    try {
+        next_table = std::make_unique<AtomicEntry[]>(new_size);
+    } catch (const std::bad_alloc&) {
+        return;
+    }
     std::unique_ptr<AtomicEntry[]> old = std::move(owned_table_);
     const std::size_t old_size = table_size_;
-    owned_table_ = std::make_unique<AtomicEntry[]>(new_size);
+    owned_table_ = std::move(next_table);
     table_ = owned_table_.get();
     table_size_ = new_size;
     live_entries_ = 0;

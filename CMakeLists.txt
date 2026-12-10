@@ -89,6 +89,7 @@ endif()
 if(HAYANAGI_BUILD_TESTS)
     enable_testing()
     add_executable(hayanagi_tests
+        src/book.cpp
         tests/test_main.cpp
         tests/test_position.cpp
         tests/test_tsume.cpp
